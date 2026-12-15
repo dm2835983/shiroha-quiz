@@ -47,6 +47,9 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
@@ -109,6 +112,8 @@ import androidx.compose.ui.unit.constrainHeight
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.yiqiu.shirohaquiz.R
 import com.yiqiu.shirohaquiz.ai.AiSingleQuestionConversationMessage
 import com.yiqiu.shirohaquiz.ai.AiSingleQuestionAnalysis
@@ -376,6 +381,7 @@ fun PracticeScreen(
     }
     var isPracticeProgressExpanded by rememberSaveable(QuizRepository.practiceOptionShuffleSeed) { mutableStateOf(false) }
     var showPracticeAnswerSheet by rememberSaveable(QuizRepository.practiceOptionShuffleSeed) { mutableStateOf(false) }
+    var showPracticeQuestionJump by rememberSaveable(QuizRepository.practiceOptionShuffleSeed) { mutableStateOf(false) }
     val practiceAnsweredCount = QuizRepository.practiceAnsweredCount()
     val practiceAutoScoredAnsweredCount = QuizRepository.practiceAutoScoredAnsweredCount()
     val practiceCorrectCount = QuizRepository.practiceCorrectCount()
@@ -627,7 +633,7 @@ fun PracticeScreen(
         var isUnsubmittedReviewMode by rememberSaveable(practiceQuestions.size) { mutableStateOf(false) }
 
         BackHandler(
-            enabled = !showExitPracticeConfirm && !showBatchSubmitConfirm && !showPracticeAnswerSheet && !showUnsubmittedCompleteConfirm
+            enabled = !showExitPracticeConfirm && !showBatchSubmitConfirm && !showPracticeAnswerSheet && !showUnsubmittedCompleteConfirm && !showPracticeQuestionJump
         ) {
             showExitPracticeConfirm = true
         }
@@ -1733,18 +1739,66 @@ fun PracticeScreen(
                     onDismiss = { showPracticeAnswerSheet = false }
                 )
             }
+
+            if (showPracticeQuestionJump) {
+                val jumpIndexes = if (isBatchPractice) batchGroupIndexes else practiceQuestions.indices.toList()
+                val firstRestrictedJumpIndex = if (!isBatchPractice && QuizRepository.practiceNextRequiresResult) {
+                    jumpIndexes.firstOrNull { index ->
+                        val sessionKey = QuizRepository.practiceSessionKeyAt(index)
+                        sessionKey == null || !QuizRepository.practiceAnswerResults.containsKey(sessionKey)
+                    }
+                } else {
+                    null
+                }
+                val currentJumpIndex = QuizRepository.practiceIndex
+                val jumpEntries = jumpIndexes.map { index ->
+                    val sessionKey = QuizRepository.practiceSessionKeyAt(index)
+                    val isAnswered = sessionKey != null && QuizRepository.practiceAnswerResults.containsKey(sessionKey)
+                    val canJump = when {
+                        isBatchPractice -> true
+                        !QuizRepository.practiceNextRequiresResult -> true
+                        isAnswered -> true
+                        firstRestrictedJumpIndex == null -> true
+                        index <= firstRestrictedJumpIndex -> true
+                        index == currentJumpIndex -> true
+                        else -> false
+                    }
+                    PracticeQuestionJumpEntry(
+                        index = index,
+                        number = if (isBatchPractice) index - jumpIndexes.first() + 1 else index + 1,
+                        current = index == currentJumpIndex,
+                        enabled = canJump
+                    )
+                }
+                PracticeQuestionJumpDialog(
+                    entries = jumpEntries,
+                    onJump = { index ->
+                        if (isBatchSubmitted && batchReviewWrongOnly && index !in batchWrongIndexes) {
+                            batchReviewWrongOnly = false
+                        }
+                        QuizRepository.goToPracticeQuestion(index)
+                        showPracticeQuestionJump = false
+                        autoNextScope.launch { screenScrollState.scrollTo(0) }
+                    },
+                    onDismiss = { showPracticeQuestionJump = false }
+                )
+            }
         }
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = if (isReciteMode) Arrangement.End else Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (!isReciteMode) {
                 PracticeAnswerSheetShortcut(
                     onClick = { showPracticeAnswerSheet = true }
                 )
+                Spacer(Modifier.width(10.dp))
             }
+            PracticeQuestionJumpShortcut(
+                onClick = { showPracticeQuestionJump = true }
+            )
+            Spacer(Modifier.weight(1f))
             QuizSessionExitIconButton(
                 contentDescription = "退出练习",
                 onClick = { showExitPracticeConfirm = true }
@@ -3226,6 +3280,133 @@ private fun PracticeAnswerSheetShortcut(
                 color = MaterialTheme.colorScheme.primary,
                 maxLines = 1
             )
+        }
+    }
+}
+
+private data class PracticeQuestionJumpEntry(
+    val index: Int,
+    val number: Int,
+    val current: Boolean,
+    val enabled: Boolean
+)
+
+@Composable
+private fun PracticeQuestionJumpShortcut(
+    onClick: () -> Unit
+) {
+    Surface(
+        modifier = Modifier
+            .size(46.dp)
+            .semantics { contentDescription = "跳转到指定题号" }
+            .practiceNoRipplePillClick(onClick = onClick),
+        shape = CircleShape,
+        color = ShirohaColors.CardWhite86,
+        border = BorderStroke(ShirohaDimens.Hairline, ShirohaColors.LineStrong)
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Text(
+                text = "跳",
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = FontWeight.Bold,
+                color = MaterialTheme.colorScheme.primary,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+private fun PracticeQuestionJumpDialog(
+    entries: List<PracticeQuestionJumpEntry>,
+    onJump: (Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val maxNumber = entries.lastOrNull()?.number ?: 0
+    val numberFontSize = when {
+        maxNumber >= 1000 -> 7.sp
+        maxNumber >= 100 -> 9.sp
+        else -> 11.sp
+    }
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            modifier = Modifier
+                .fillMaxWidth(0.97f)
+                .padding(vertical = 24.dp),
+            shape = RoundedCornerShape(ShirohaRadius.Lg),
+            color = ShirohaColors.CardWhite86,
+            border = BorderStroke(ShirohaDimens.Hairline, ShirohaColors.LineStrong)
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp)) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "跳到指定题号",
+                        modifier = Modifier.weight(1f),
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = "共 ${entries.size} 题",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ShirohaColors.TextSecondary
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(20),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 430.dp),
+                    horizontalArrangement = Arrangement.spacedBy(1.dp),
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    items(entries, key = { it.index }) { entry ->
+                        Surface(
+                            modifier = Modifier
+                                .height(24.dp)
+                                .alpha(if (entry.enabled) 1f else 0.45f)
+                                .semantics { contentDescription = "第 ${entry.number} 题" }
+                                .practiceNoRipplePillClick(enabled = entry.enabled) { onJump(entry.index) },
+                            shape = RoundedCornerShape(5.dp),
+                            color = if (entry.current) {
+                                ShirohaColors.BrandPrimarySoft
+                            } else if (entry.enabled) {
+                                ShirohaColors.CardMuted
+                            } else {
+                                Color.Transparent
+                            }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = entry.number.toString(),
+                                    fontSize = numberFontSize,
+                                    lineHeight = numberFontSize,
+                                    fontWeight = if (entry.current) FontWeight.Bold else FontWeight.Normal,
+                                    color = when {
+                                        entry.current -> MaterialTheme.colorScheme.primary
+                                        entry.enabled -> MaterialTheme.colorScheme.onSurface
+                                        else -> ShirohaColors.TextTertiary
+                                    },
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
+                    }
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) { Text("关闭") }
+                }
+            }
         }
     }
 }
