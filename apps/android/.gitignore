@@ -4,3 +4,6 @@ local.properties
 captures/
 app/build/
 
+
+keystore.jks
+keystore.properties
