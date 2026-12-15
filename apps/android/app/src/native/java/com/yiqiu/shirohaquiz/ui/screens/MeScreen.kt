@@ -819,6 +819,13 @@ fun PracticePreferenceScreen(
                 checked = QuizRepository.screenReaderAssistEnabled,
                 onCheckedChange = { enabled -> QuizRepository.setScreenReaderAssistEnabled(context, enabled) }
             )
+            Spacer(Modifier.height(12.dp))
+            PreferenceSwitchRow(
+                title = "答题时隐藏底部导航栏",
+                desc = "练习、考试答题时隐藏底部导航栏，避免误触。",
+                checked = QuizRepository.hideBottomBarWhileAnswering,
+                onCheckedChange = { enabled -> QuizRepository.setHideBottomBarWhileAnswering(context, enabled) }
+            )
         }
 
         GlassCard {

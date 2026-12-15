@@ -258,7 +258,13 @@ fun ShirohaAppShell() {
         Scaffold(
             containerColor = MaterialTheme.colorScheme.background,
             bottomBar = {
-                if (!useSideNavigation) {
+                val hideBottomBarForAnswering = QuizRepository.hideBottomBarWhileAnswering && (
+                    (currentTab == MainTab.Practice && QuizRepository.practiceQuestions.isNotEmpty()) ||
+                        (currentTab == MainTab.Exam &&
+                            QuizRepository.examQuestions.isNotEmpty() &&
+                            !QuizRepository.examFinished)
+                    )
+                if (!useSideNavigation && !hideBottomBarForAnswering) {
                     Column {
                         val documentTask = DocumentRecognitionManager.task
                         if (

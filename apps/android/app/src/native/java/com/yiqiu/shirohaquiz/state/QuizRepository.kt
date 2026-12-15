@@ -200,6 +200,7 @@ object QuizRepository {
     private const val KEY_PRACTICE_OPTION_SHUFFLE_ENABLED = "practice_option_shuffle_enabled"
     private const val KEY_PRACTICE_PREFER_UNSEEN_ENABLED = "practice_prefer_unseen_enabled"
     private const val KEY_SCREEN_READER_ASSIST_ENABLED = "screen_reader_assist_enabled"
+    private const val KEY_HIDE_BOTTOM_BAR_WHILE_ANSWERING = "hide_bottom_bar_while_answering"
     private const val KEY_EXAM_AUTO_NEXT_ENABLED = "exam_auto_next_enabled"
     private const val KEY_EXAM_OPTION_SHUFFLE_ENABLED = "exam_option_shuffle_enabled"
     private const val KEY_WRONG_BOOK_SMART_REVIEW_ENABLED = "wrong_book_smart_review_enabled"
@@ -307,6 +308,8 @@ object QuizRepository {
     var practicePreferUnseenEnabled by mutableStateOf(false)
         private set
     var screenReaderAssistEnabled by mutableStateOf(false)
+        private set
+    var hideBottomBarWhileAnswering by mutableStateOf(false)
         private set
     var examAutoNextEnabled by mutableStateOf(false)
         private set
@@ -547,6 +550,7 @@ object QuizRepository {
         practiceOptionShuffleEnabled = prefs.getBoolean(KEY_PRACTICE_OPTION_SHUFFLE_ENABLED, false)
         practicePreferUnseenEnabled = prefs.getBoolean(KEY_PRACTICE_PREFER_UNSEEN_ENABLED, false)
         screenReaderAssistEnabled = prefs.getBoolean(KEY_SCREEN_READER_ASSIST_ENABLED, false)
+        hideBottomBarWhileAnswering = prefs.getBoolean(KEY_HIDE_BOTTOM_BAR_WHILE_ANSWERING, false)
         examAutoNextEnabled = prefs.getBoolean(KEY_EXAM_AUTO_NEXT_ENABLED, false)
         examOptionShuffleEnabled = prefs.getBoolean(KEY_EXAM_OPTION_SHUFFLE_ENABLED, false)
         wrongBookSmartReviewEnabled = prefs.getBoolean(KEY_WRONG_BOOK_SMART_REVIEW_ENABLED, false)
@@ -2124,6 +2128,12 @@ object QuizRepository {
     fun setPracticePreferUnseenEnabled(context: Context, enabled: Boolean) {
         appContext = context.applicationContext
         practicePreferUnseenEnabled = enabled
+        persist()
+    }
+
+    fun setHideBottomBarWhileAnswering(context: Context, enabled: Boolean) {
+        appContext = context.applicationContext
+        hideBottomBarWhileAnswering = enabled
         persist()
     }
 
@@ -5875,6 +5885,7 @@ object QuizRepository {
             .putBoolean(KEY_PRACTICE_OPTION_SHUFFLE_ENABLED, practiceOptionShuffleEnabled)
             .putBoolean(KEY_PRACTICE_PREFER_UNSEEN_ENABLED, practicePreferUnseenEnabled)
             .putBoolean(KEY_SCREEN_READER_ASSIST_ENABLED, screenReaderAssistEnabled)
+            .putBoolean(KEY_HIDE_BOTTOM_BAR_WHILE_ANSWERING, hideBottomBarWhileAnswering)
             .putBoolean(KEY_EXAM_AUTO_NEXT_ENABLED, examAutoNextEnabled)
             .putBoolean(KEY_EXAM_OPTION_SHUFFLE_ENABLED, examOptionShuffleEnabled)
             .putBoolean(KEY_WRONG_BOOK_SMART_REVIEW_ENABLED, wrongBookSmartReviewEnabled)
