@@ -424,6 +424,8 @@ fun PracticeScreen(
         }
     }
 
+    val reciteToggleOn = if (isPracticeRunning) isReciteMode else setupReciteMode
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -484,6 +486,37 @@ fun PracticeScreen(
                         }
                     }
                 }
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "背题模式",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Text(
+                        text = when {
+                            isPracticeRunning && QuizRepository.practiceMode == QuizRepository.PRACTICE_MODE_BATCH ->
+                                "批量做题中不可切换，退出后重新选择"
+                            reciteToggleOn -> "开：直接看答案和解析，不计成绩"
+                            else -> "关：自行作答，提交后判分"
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                Switch(
+                    checked = reciteToggleOn,
+                    enabled = !(isPracticeRunning && QuizRepository.practiceMode == QuizRepository.PRACTICE_MODE_BATCH),
+                    onCheckedChange = { enabled ->
+                        QuizRepository.setPracticeReciteModeEnabled(context, enabled)
+                        if (isPracticeRunning) QuizRepository.updatePracticeSessionReciteMode(enabled)
+                    }
+                )
             }
 
             if (!isPracticeRunning) CompactPracticeSetupHero()
@@ -1685,43 +1718,7 @@ fun PracticeScreen(
 
             if (showPracticeAnswerSheet && !isReciteMode) {
                 val answerSheetIndexes = if (isBatchPractice) batchGroupIndexes else practiceQuestions.indices.toList()
-                val firstRestrictedUnsubmittedIndex = if (!isBatchPractice && QuizRepository.practiceNextRequiresResult) {
-                    answerSheetIndexes.firstOrNull { index ->
-                        val sessionKey = QuizRepository.practiceSessionKeyAt(index)
-                        sessionKey == null || !QuizRepository.practiceAnswerResults.containsKey(sessionKey)
-                    }
-                } else {
-                    null
-                }
-                val answerSheetEntries = answerSheetIndexes.map { index ->
-                    val sessionKey = QuizRepository.practiceSessionKeyAt(index)
-                    val submittedResult = sessionKey?.let { key -> QuizRepository.practiceAnswerResults[key] }
-                    val canJump = when {
-                        isBatchPractice -> true
-                        !QuizRepository.practiceNextRequiresResult -> true
-                        submittedResult != null -> true
-                        firstRestrictedUnsubmittedIndex == null -> true
-                        index <= firstRestrictedUnsubmittedIndex -> true
-                        index == QuizRepository.practiceIndex -> true
-                        else -> false
-                    }
-                    val status = when {
-                        !canJump -> PracticeAnswerSheetStatus.LOCKED
-                        isBatchBeforeSubmit && QuizRepository.isPracticeDraftAnswered(index) -> PracticeAnswerSheetStatus.ANSWERED
-                        isBatchBeforeSubmit -> PracticeAnswerSheetStatus.UNANSWERED
-                        submittedResult == null -> PracticeAnswerSheetStatus.UNANSWERED
-                        !submittedResult.autoScored -> PracticeAnswerSheetStatus.PENDING_REVIEW
-                        submittedResult.correct -> PracticeAnswerSheetStatus.CORRECT
-                        else -> PracticeAnswerSheetStatus.INCORRECT
-                    }
-                    PracticeAnswerSheetEntry(
-                        index = index,
-                        number = if (isBatchPractice) index - answerSheetIndexes.first() + 1 else index + 1,
-                        current = index == QuizRepository.practiceIndex,
-                        status = status,
-                        enabled = canJump
-                    )
-                }
+                val answerSheetEntries = buildPracticeAnswerSheetEntries(answerSheetIndexes, isBatchPractice, isBatchBeforeSubmit)
                 PracticeAnswerSheetDialog(
                     entries = answerSheetEntries,
                     batchBeforeSubmit = isBatchBeforeSubmit,
@@ -1742,36 +1739,15 @@ fun PracticeScreen(
 
             if (showPracticeQuestionJump) {
                 val jumpIndexes = if (isBatchPractice) batchGroupIndexes else practiceQuestions.indices.toList()
-                val firstRestrictedJumpIndex = if (!isBatchPractice && QuizRepository.practiceNextRequiresResult) {
-                    jumpIndexes.firstOrNull { index ->
-                        val sessionKey = QuizRepository.practiceSessionKeyAt(index)
-                        sessionKey == null || !QuizRepository.practiceAnswerResults.containsKey(sessionKey)
-                    }
-                } else {
-                    null
-                }
-                val currentJumpIndex = QuizRepository.practiceIndex
-                val jumpEntries = jumpIndexes.map { index ->
-                    val sessionKey = QuizRepository.practiceSessionKeyAt(index)
-                    val isAnswered = sessionKey != null && QuizRepository.practiceAnswerResults.containsKey(sessionKey)
-                    val canJump = when {
-                        isBatchPractice -> true
-                        !QuizRepository.practiceNextRequiresResult -> true
-                        isAnswered -> true
-                        firstRestrictedJumpIndex == null -> true
-                        index <= firstRestrictedJumpIndex -> true
-                        index == currentJumpIndex -> true
-                        else -> false
-                    }
-                    PracticeQuestionJumpEntry(
-                        index = index,
-                        number = if (isBatchPractice) index - jumpIndexes.first() + 1 else index + 1,
-                        current = index == currentJumpIndex,
-                        enabled = canJump
-                    )
-                }
-                PracticeQuestionJumpDialog(
-                    entries = jumpEntries,
+                PracticeAnswerSheetDialog(
+                    entries = buildPracticeAnswerSheetEntries(jumpIndexes, isBatchPractice, isBatchBeforeSubmit),
+                    batchBeforeSubmit = isBatchBeforeSubmit,
+                    batchSubmitted = isBatchSubmitted,
+                    batchGroupNumber = batchGroupNumber,
+                    batchGroupCount = batchGroupCount,
+                    titleOverride = "跳到指定题号",
+                    columns = 10,
+                    compactChips = true,
                     onJump = { index ->
                         if (isBatchSubmitted && batchReviewWrongOnly && index !in batchWrongIndexes) {
                             batchReviewWrongOnly = false
@@ -3284,13 +3260,6 @@ private fun PracticeAnswerSheetShortcut(
     }
 }
 
-private data class PracticeQuestionJumpEntry(
-    val index: Int,
-    val number: Int,
-    val current: Boolean,
-    val enabled: Boolean
-)
-
 @Composable
 private fun PracticeQuestionJumpShortcut(
     onClick: () -> Unit
@@ -3312,101 +3281,6 @@ private fun PracticeQuestionJumpShortcut(
                 color = MaterialTheme.colorScheme.primary,
                 maxLines = 1
             )
-        }
-    }
-}
-
-@Composable
-private fun PracticeQuestionJumpDialog(
-    entries: List<PracticeQuestionJumpEntry>,
-    onJump: (Int) -> Unit,
-    onDismiss: () -> Unit
-) {
-    val maxNumber = entries.lastOrNull()?.number ?: 0
-    val numberFontSize = when {
-        maxNumber >= 1000 -> 7.sp
-        maxNumber >= 100 -> 9.sp
-        else -> 11.sp
-    }
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth(0.97f)
-                .padding(vertical = 24.dp),
-            shape = RoundedCornerShape(ShirohaRadius.Lg),
-            color = ShirohaColors.CardWhite86,
-            border = BorderStroke(ShirohaDimens.Hairline, ShirohaColors.LineStrong)
-        ) {
-            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = "跳到指定题号",
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.titleMedium,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "共 ${entries.size} 题",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = ShirohaColors.TextSecondary
-                    )
-                }
-                Spacer(Modifier.height(10.dp))
-                LazyVerticalGrid(
-                    columns = GridCells.Fixed(20),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 430.dp),
-                    horizontalArrangement = Arrangement.spacedBy(1.dp),
-                    verticalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    items(entries, key = { it.index }) { entry ->
-                        Surface(
-                            modifier = Modifier
-                                .height(24.dp)
-                                .alpha(if (entry.enabled) 1f else 0.45f)
-                                .semantics { contentDescription = "第 ${entry.number} 题" }
-                                .practiceNoRipplePillClick(enabled = entry.enabled) { onJump(entry.index) },
-                            shape = RoundedCornerShape(5.dp),
-                            color = if (entry.current) {
-                                ShirohaColors.BrandPrimarySoft
-                            } else if (entry.enabled) {
-                                ShirohaColors.CardMuted
-                            } else {
-                                Color.Transparent
-                            }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Text(
-                                    text = entry.number.toString(),
-                                    fontSize = numberFontSize,
-                                    lineHeight = numberFontSize,
-                                    fontWeight = if (entry.current) FontWeight.Bold else FontWeight.Normal,
-                                    color = when {
-                                        entry.current -> MaterialTheme.colorScheme.primary
-                                        entry.enabled -> MaterialTheme.colorScheme.onSurface
-                                        else -> ShirohaColors.TextTertiary
-                                    },
-                                    maxLines = 1,
-                                    softWrap = false
-                                )
-                            }
-                        }
-                    }
-                }
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
-                ) {
-                    TextButton(onClick = onDismiss) { Text("关闭") }
-                }
-            }
         }
     }
 }
@@ -3478,6 +3352,51 @@ private data class PracticeAnswerSheetEntry(
     val enabled: Boolean
 )
 
+private fun buildPracticeAnswerSheetEntries(
+    indexes: List<Int>,
+    isBatchPractice: Boolean,
+    isBatchBeforeSubmit: Boolean
+): List<PracticeAnswerSheetEntry> {
+    val firstRestrictedUnsubmittedIndex = if (!isBatchPractice && QuizRepository.practiceNextRequiresResult) {
+        indexes.firstOrNull { index ->
+            val sessionKey = QuizRepository.practiceSessionKeyAt(index)
+            sessionKey == null || !QuizRepository.practiceAnswerResults.containsKey(sessionKey)
+        }
+    } else {
+        null
+    }
+    val firstIndex = indexes.firstOrNull() ?: 0
+    return indexes.map { index ->
+        val sessionKey = QuizRepository.practiceSessionKeyAt(index)
+        val submittedResult = sessionKey?.let { key -> QuizRepository.practiceAnswerResults[key] }
+        val canJump = when {
+            isBatchPractice -> true
+            !QuizRepository.practiceNextRequiresResult -> true
+            submittedResult != null -> true
+            firstRestrictedUnsubmittedIndex == null -> true
+            index <= firstRestrictedUnsubmittedIndex -> true
+            index == QuizRepository.practiceIndex -> true
+            else -> false
+        }
+        val status = when {
+            !canJump -> PracticeAnswerSheetStatus.LOCKED
+            isBatchBeforeSubmit && QuizRepository.isPracticeDraftAnswered(index) -> PracticeAnswerSheetStatus.ANSWERED
+            isBatchBeforeSubmit -> PracticeAnswerSheetStatus.UNANSWERED
+            submittedResult == null -> PracticeAnswerSheetStatus.UNANSWERED
+            !submittedResult.autoScored -> PracticeAnswerSheetStatus.PENDING_REVIEW
+            submittedResult.correct -> PracticeAnswerSheetStatus.CORRECT
+            else -> PracticeAnswerSheetStatus.INCORRECT
+        }
+        PracticeAnswerSheetEntry(
+            index = index,
+            number = if (isBatchPractice) index - firstIndex + 1 else index + 1,
+            current = index == QuizRepository.practiceIndex,
+            status = status,
+            enabled = canJump
+        )
+    }
+}
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun PracticeAnswerSheetDialog(
@@ -3486,6 +3405,9 @@ private fun PracticeAnswerSheetDialog(
     batchSubmitted: Boolean,
     batchGroupNumber: Int,
     batchGroupCount: Int,
+    titleOverride: String? = null,
+    columns: Int = 5,
+    compactChips: Boolean = false,
     onJump: (Int) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -3499,7 +3421,7 @@ private fun PracticeAnswerSheetDialog(
     val incorrectCount = entries.count { it.status == PracticeAnswerSheetStatus.INCORRECT }
     val pendingCount = entries.count { it.status == PracticeAnswerSheetStatus.PENDING_REVIEW }
     val lockedCount = entries.count { it.status == PracticeAnswerSheetStatus.LOCKED }
-    val title = when {
+    val title = titleOverride ?: when {
         batchBeforeSubmit -> "第 $batchGroupNumber / $batchGroupCount 组答题卡"
         batchSubmitted -> "第 $batchGroupNumber / $batchGroupCount 组复盘答题卡"
         else -> "练习答题卡"
@@ -3543,29 +3465,20 @@ private fun PracticeAnswerSheetDialog(
                         PracticeAnswerSheetLegendChip(text = "锁定", status = PracticeAnswerSheetStatus.LOCKED)
                     }
                 }
-                Column(
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 420.dp)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                        .heightIn(max = 420.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (columns > 5) 4.dp else 7.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (columns > 5) 6.dp else 8.dp)
                 ) {
-                    entries.chunked(5).forEach { rowEntries ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(7.dp)
-                        ) {
-                            rowEntries.forEach { entry ->
-                                PracticeAnswerSheetNumberChip(
-                                    entry = entry,
-                                    modifier = Modifier.weight(1f),
-                                    onClick = { onJump(entry.index) }
-                                )
-                            }
-                            repeat(5 - rowEntries.size) {
-                                Spacer(modifier = Modifier.weight(1f))
-                            }
-                        }
+                    items(entries, key = { it.index }) { entry ->
+                        PracticeAnswerSheetNumberChip(
+                            entry = entry,
+                            compact = compactChips,
+                            onClick = { onJump(entry.index) }
+                        )
                     }
                 }
                 if (lockedCount > 0) {
@@ -3630,7 +3543,7 @@ private fun PracticeAnswerSheetLegendChip(
 @Composable
 private fun PracticeAnswerSheetNumberChip(
     entry: PracticeAnswerSheetEntry,
-    modifier: Modifier = Modifier,
+    compact: Boolean = false,
     onClick: () -> Unit
 ) {
     val background = when {
@@ -3670,9 +3583,11 @@ private fun PracticeAnswerSheetNumberChip(
         if (entry.current) append("当前题，")
         append(stateLabel)
     }
+    val chipHeight = if (compact) 32.dp else 38.dp
+    val chipTextStyle = if (compact) MaterialTheme.typography.labelSmall else MaterialTheme.typography.labelMedium
     Surface(
-        modifier = modifier
-            .height(38.dp)
+        modifier = Modifier
+            .height(chipHeight)
             .alpha(if (entry.enabled) 1f else 0.56f)
             .semantics { contentDescription = description }
             .practiceNoRipplePillClick(enabled = entry.enabled, onClick = onClick),
@@ -3683,7 +3598,7 @@ private fun PracticeAnswerSheetNumberChip(
         Box(contentAlignment = Alignment.Center) {
             Text(
                 text = entry.number.toString(),
-                style = MaterialTheme.typography.labelMedium,
+                style = chipTextStyle,
                 fontWeight = FontWeight.SemiBold,
                 color = textColor,
                 maxLines = 1
