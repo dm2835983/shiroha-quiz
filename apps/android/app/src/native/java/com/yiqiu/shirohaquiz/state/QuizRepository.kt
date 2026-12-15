@@ -2107,6 +2107,19 @@ object QuizRepository {
         persist()
     }
 
+    fun updatePracticeSessionReciteMode(enabled: Boolean) {
+        if (practiceQuestions.isEmpty()) return
+        if (practiceMode == PRACTICE_MODE_BATCH) return
+        if (practiceSessionReciteMode == enabled) return
+        practiceSessionReciteMode = enabled
+        if (enabled) {
+            selectedAnswer = emptyList()
+            practiceLastResult = null
+        } else {
+            restorePracticeSelectionForCurrentQuestion()
+        }
+    }
+
     fun setPracticeSlashEnabled(context: Context, enabled: Boolean) {
         appContext = context.applicationContext
         practiceSlashEnabled = enabled
